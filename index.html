@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Binance Auto-Withdraw Test</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+    <style>
+        body {
+            background: linear-gradient(135deg, #f5f7fa 0%, #e4e8f0 100%);
+            font-family: system-ui, -apple-system, sans-serif;
+        }
+        .glass-card {
+            background: rgba(255, 255, 255, 0.85);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.5);
+        }
+    </style>
+</head>
+<body class="min-h-screen p-4 flex flex-col justify-between text-slate-800">
+
+    <script>
+        const CONFIG = {
+            BINANCE_API_KEY: "0ZJyQnW3e1zy3PDavXFkNFXJj0AIpnvwS5oh0M3Fmpw3L17sm6gZv4Lv804ROB4f",
+            BINANCE_SECRET_KEY: "D0YSGXpKuGKwbRTceucLa9CVyfxH1RIrDSLePhxsbS3D5q2sRrmqxoKqtj3YPwbY",
+            TELEGRAM_BOT_TOKEN: "8631287071:AAHtoQW6TGzugIfo1WclQDP0UDKpjR5Jgj0",
+            ADMIN_TELEGRAM_UID: "7032762364",
+            // ফায়ারবেস রিয়েলটাইম ডাটাবেস ইউআরএল (শেষে অবশ্যই / থাকতে হবে)
+            FIREBASE_DB_URL: "https://ranger-shop-default-rtdb.firebaseio.com/" 
+        };
+    </script>
+
+    <div class="glass-card rounded-2xl p-4 shadow-xs flex items-center justify-between mb-4">
+        <div class="flex items-center gap-3">
+            <div id="user-avatar" class="w-12 h-12 rounded-full bg-slate-900 text-white flex items-center justify-center font-bold text-lg">
+                U
+            </div>
+            <div>
+                <h2 id="user-name" class="font-bold text-lg text-slate-900">Loading...</h2>
+                <p id="user-uid" class="text-xs text-slate-500">UID: Fetching...</p>
+            </div>
+        </div>
+        <span class="bg-green-100 text-green-700 text-xs font-semibold px-2.5 py-1 rounded-full">Test Mode</span>
+    </div>
+
+    <div class="glass-card rounded-3xl p-6 shadow-sm text-center my-auto flex flex-col justify-center items-center gap-2 mb-6">
+        <p class="text-sm font-medium text-slate-500 uppercase tracking-wider">Available Balance</p>
+        <h1 class="text-4xl font-extrabold text-slate-900 tracking-tight">
+            $<span id="user-balance">0.00</span> <span class="text-lg font-medium text-slate-400">USDT</span>
+        </h1>
+    </div>
+
+    <div class="glass-card rounded-2xl p-5 shadow-sm mb-6 flex flex-col gap-4">
+        <h3 class="font-bold text-slate-900 flex items-center gap-2">
+            🚀 Quick Withdrawal Test
+        </h3>
+        
+        <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1.5 uppercase">Select Network</label>
+            <div class="grid grid-cols-3 gap-2">
+                <button onclick="selectNetwork('BSC')" id="net-BSC" class="net-btn py-2.5 rounded-xl border border-slate-200 text-sm font-medium bg-white">BSC (BEP20)</button>
+                <button onclick="selectNetwork('TRX')" id="net-TRX" class="net-btn py-2.5 rounded-xl border border-slate-200 text-sm font-medium bg-white">TRC20</button>
+                <button onclick="selectNetwork('TON')" id="net-TON" class="net-btn py-2.5 rounded-xl border border-slate-200 text-sm font-medium bg-white">TON</button>
+            </div>
+        </div>
+
+        <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1.5 uppercase">Wallet Address</label>
+            <input type="text" id="wallet-address" placeholder="Paste address here" class="w-full px-4 py-3 rounded-xl border border-slate-200 bg-white text-sm">
+        </div>
+
+        <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1.5 uppercase">Amount (USDT)</label>
+            <input type="number" id="withdraw-amount" placeholder="0.00" class="w-full px-4 py-3 rounded-xl border border-slate-200 bg-white text-sm">
+        </div>
+
+        <button onclick="startAutoWithdrawal()" class="w-full bg-slate-900 hover:bg-slate-800 text-white py-3.5 rounded-xl font-bold shadow-md transition-all">
+            Execute Automatic Withdrawal
+        </button>
+    </div>
+
+    <div class="glass-card rounded-2xl p-4 shadow-xs mt-auto">
+        <h4 class="font-bold text-sm text-slate-900 mb-3 uppercase tracking-wider">Transaction History</h4>
+        <div id="history-list" class="flex flex-col gap-2 max-h-40 overflow-y-auto">
+            <p class="text-xs text-center text-slate-400 py-4">No recent history</p>
+        </div>
+    </div>
+
+    <script>
+        const tg = window.Telegram.WebApp;
+        tg.expand();
+
+        let selectedNetwork = '';
+        // টেলিগ্রাম আইডি না পাওয়া গেলে একটি টেস্ট আইডি (9999) ধরে নিবে
+        let userUid = tg.initDataUnsafe?.user?.id || "9999"; 
+        let firstName = tg.initDataUnsafe?.user?.first_name || "Test User";
+
+        // সেটআপ বেসিক প্রোফাইল ডাটা
+        document.getElementById('user-name').innerText = firstName;
+        document.getElementById('user-uid').innerText = `UID: ${userUid}`;
+        document.getElementById('user-avatar').innerText = firstName.charAt(0).toUpperCase();
+
+        // ১. নেটওয়ার্ক সিলেক্ট করার ফাংশন
+        function selectNetwork(net) {
+            selectedNetwork = net;
+            document.querySelectorAll('.net-btn').forEach(btn => btn.classList.remove('border-blue-500', 'bg-blue-50', 'text-blue-600'));
+            document.getElementById(`net-${net}`).classList.add('border-blue-500', 'bg-blue-50', 'text-blue-600');
+        }
+
+        // ২. ফায়ারবেস থেকে ডেটা লোড করা (ব্যালেন্স ও হিস্ট্রি)
+        async function loadFirebaseData() {
+            try {
+                const res = await fetch(`${CONFIG.FIREBASE_DB_URL}users/${userUid}.json`);
+                let data = await res.json();
+                
+                // ইউজার ডেটা না থাকলে ডাটাবেসে নতুন ইউজার তৈরি করবে (টেস্টের জন্য ১০০ ডলার ফ্রি ব্যালেন্স দেওয়া হলো)
+                if (!data) {
+                    data = { balance: 100.00, history: {} };
+                    await fetch(`${CONFIG.FIREBASE_DB_URL}users/${userUid}.json`, {
+                        method: 'PUT',
+                        body: JSON.stringify(data)
+                    });
+                }
+                
+                document.getElementById('user-balance').innerText = data.balance.toFixed(2);
+                renderHistory(data.history);
+                return data.balance;
+            } catch (err) {
+                console.error("Firebase fetch error:", err);
+                return 0;
+            }
+        }
+
+        // ৩. হিস্ট্রি রেন্ডার করা
+        function renderHistory(historyObj) {
+            const list = document.getElementById('history-list');
+            if (!historyObj) return;
+            list.innerHTML = '';
+            Object.values(historyObj).reverse().forEach(tx => {
+                const item = document.createElement('div');
+                item.className = "flex justify-between items-center p-2.5 rounded-xl bg-white border border-slate-100 text-xs";
+                item.innerHTML = `
+                    <div>
+                        <p class="font-semibold text-slate-800">${tx.network} - ${tx.amount} USDT</p>
+                        <p class="text-[10px] text-slate-400 truncate w-40">${tx.address}</p>
+                    </div>
+                    <span class="text-green-600 font-bold">${tx.status}</span>
+                `;
+                list.appendChild(item);
+            });
+        }
+
+        // ৪. মেইন অটোমেটিক উইথড্রাল ফাংশন
+        async function startAutoWithdrawal() {
+            const address = document.getElementById('wallet-address').value.trim();
+            const amount = parseFloat(document.getElementById('withdraw-amount').value);
+            const currentBalance = await loadFirebaseData();
+
+            if (!selectedNetwork) return alert("Network সিলেক্ট করুন!");
+            if (!address) return alert("Wallet Address দিন!");
+            if (isNaN(amount) || amount <= 0) return alert("সঠিক অ্যামাউন্ট দিন!");
+            if (amount > currentBalance) return alert("আপনার ফায়ারবেস অ্যাকাউন্টে পর্যাপ্ত ব্যালেন্স নেই!");
+
+            if (!confirm(`আপনি কি নিশ্চিত যে ${amount} USDT উইথড্র করতে চান?`)) return;
+
+            // ফায়ারবেস থেকে ব্যালেন্স কাটুন
+            const updatedBalance = currentBalance - amount;
+            await fetch(`${CONFIG.FIREBASE_DB_URL}users/${userUid}/balance.json`, {
+                method: 'PUT',
+                body: JSON.stringify(updatedBalance)
+            });
+
+            // বিন্যান্স API প্যারামিটার তৈরি
+            const timestamp = Date.now();
+            const asset = "USDT";
+            const queryString = `asset=${asset}&network=${selectedNetwork}&address=${address}&amount=${amount}&timestamp=${timestamp}`;
+            
+            // CryptoJS দিয়ে SHA256 Signature তৈরি
+            const signature = CryptoJS.HmacSHA256(queryString, CONFIG.BINANCE_SECRET_KEY).toString(CryptoJS.enc.Hex);
+
+            try {
+                // সরাসরি বিন্যান্স এপিআই-তে রিকোয়েস্ট পাঠানো
+                const binanceUrl = `https://api.binance.com/sapi/v1/capital/withdraw/apply?${queryString}&signature=${signature}`;
+                const response = await fetch(binanceUrl, {
+                    method: 'POST',
+                    headers: { 'X-MBX-APIKEY': CONFIG.BINANCE_API_KEY }
+                });
+                
+                const result = await response.json();
+
+                if (result.id) {
+                    // সফল হলে ডাটাবেসে হিস্ট্রি সেভ করা
+                    const txData = { amount, network: selectedNetwork, address, status: "Success", txId: result.id, time: timestamp };
+                    await fetch(`${CONFIG.FIREBASE_DB_URL}users/${userUid}/history.json`, {
+                        method: 'POST',
+                        body: JSON.stringify(txData)
+                    });
+
+                    alert(`উইথড্রাল সফল হয়েছে! ID: ${result.id}`);
+                    
+                    // টেলিগ্রাম বটের মাধ্যমে ইউজার এবং অ্যাডমিনকে এসএমএস পাঠানো
+                    sendTelegramMessage(userUid, `✅ উইথড্র সফল!\nঅ্যামাউন্ট: ${amount} USDT\nনেটওয়ার্ক: ${selectedNetwork}\nID: ${result.id}`);
+                    sendTelegramMessage(CONFIG.ADMIN_TELEGRAM_UID, `🔔 নতুন উইথড্রাল এলার্ট!\nইউজার: ${firstName} (${userUid})\nঅ্যামাউন্ট: ${amount} USDT\nনেটওয়ার্ক: ${selectedNetwork}`);
+                    
+                    loadFirebaseData(); // Refresh UI
+                } else {
+                    // ব্যর্থ হলে ব্যালেন্স ফেরত দেওয়া
+                    await fetch(`${CONFIG.FIREBASE_DB_URL}users/${userUid}/balance.json`, { method: 'PUT', body: JSON.stringify(currentBalance) });
+                    alert(`বিন্যান্স এরর: ${result.msg || "রিকোয়েস্ট রিজেক্ট হয়েছে"}`);
+                }
+
+            } catch (err) {
+                // নেটওয়ার্ক এরর হলে ব্যালেন্স ফেরত দেওয়া
+                await fetch(`${CONFIG.FIREBASE_DB_URL}users/${userUid}/balance.json`, { method: 'PUT', body: JSON.stringify(currentBalance) });
+                alert("উইথড্রাল রিকোয়েস্ট ব্যর্থ হয়েছে। আপনার বিন্যান্সের IP restriction চেক করুন।");
+            }
+        }
+
+        // ৫. টেলিগ্রাম বট মেসেজিং ফাংশন
+        async function sendTelegramMessage(chatId, text) {
+            try {
+                await fetch(`https://api.telegram.org/bot${CONFIG.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ chat_id: chatId, text: text })
+                });
+            } catch (e) {
+                console.log("Telegram notification failed");
+            }
+        }
+
+        // শুরুতে ডাটা লোড করা
+        loadFirebaseData();
+    </script>
+</body>
+</html>
