@@ -93,29 +93,24 @@
         tg.expand();
 
         let selectedNetwork = '';
-        // টেলিগ্রাম আইডি না পাওয়া গেলে একটি টেস্ট আইডি (9999) ধরে নিবে
         let userUid = tg.initDataUnsafe?.user?.id || "9999"; 
         let firstName = tg.initDataUnsafe?.user?.first_name || "Test User";
 
-        // সেটআপ বেসিক প্রোফাইল ডাটা
         document.getElementById('user-name').innerText = firstName;
         document.getElementById('user-uid').innerText = `UID: ${userUid}`;
         document.getElementById('user-avatar').innerText = firstName.charAt(0).toUpperCase();
 
-        // ১. নেটওয়ার্ক সিলেক্ট করার ফাংশন
         function selectNetwork(net) {
             selectedNetwork = net;
             document.querySelectorAll('.net-btn').forEach(btn => btn.classList.remove('border-blue-500', 'bg-blue-50', 'text-blue-600'));
             document.getElementById(`net-${net}`).classList.add('border-blue-500', 'bg-blue-50', 'text-blue-600');
         }
 
-        // ২. ফায়ারবেস থেকে ডেটা লোড করা (ব্যালেন্স ও হিস্ট্রি)
         async function loadFirebaseData() {
             try {
                 const res = await fetch(`${CONFIG.FIREBASE_DB_URL}users/${userUid}.json`);
                 let data = await res.json();
                 
-                // ইউজার ডেটা না থাকলে ডাটাবেসে নতুন ইউজার তৈরি করবে (টেস্টের জন্য ১০০ ডলার ফ্রি ব্যালেন্স দেওয়া হলো)
                 if (!data) {
                     data = { balance: 100.00, history: {} };
                     await fetch(`${CONFIG.FIREBASE_DB_URL}users/${userUid}.json`, {
@@ -133,7 +128,6 @@
             }
         }
 
-        // ৩. হিস্ট্রি রেন্ডার করা
         function renderHistory(historyObj) {
             const list = document.getElementById('history-list');
             if (!historyObj) return;
@@ -152,7 +146,6 @@
             });
         }
 
-        // ৪. মেইন অটোমেটিক উইথড্রাল ফাংশন
         async function startAutoWithdrawal() {
             const address = document.getElementById('wallet-address').value.trim();
             const amount = parseFloat(document.getElementById('withdraw-amount').value);
@@ -177,11 +170,9 @@
             const asset = "USDT";
             const queryString = `asset=${asset}&network=${selectedNetwork}&address=${address}&amount=${amount}&timestamp=${timestamp}`;
             
-            // CryptoJS দিয়ে SHA256 Signature তৈরি
             const signature = CryptoJS.HmacSHA256(queryString, CONFIG.BINANCE_SECRET_KEY).toString(CryptoJS.enc.Hex);
 
             try {
-                // সরাসরি বিন্যান্স এপিআই-তে রিকোয়েস্ট পাঠানো
                 const binanceUrl = `https://api.binance.com/sapi/v1/capital/withdraw/apply?${queryString}&signature=${signature}`;
                 const response = await fetch(binanceUrl, {
                     method: 'POST',
@@ -191,7 +182,6 @@
                 const result = await response.json();
 
                 if (result.id) {
-                    // সফল হলে ডাটাবেসে হিস্ট্রি সেভ করা
                     const txData = { amount, network: selectedNetwork, address, status: "Success", txId: result.id, time: timestamp };
                     await fetch(`${CONFIG.FIREBASE_DB_URL}users/${userUid}/history.json`, {
                         method: 'POST',
@@ -200,25 +190,32 @@
 
                     alert(`উইথড্রাল সফল হয়েছে! ID: ${result.id}`);
                     
-                    // টেলিগ্রাম বটের মাধ্যমে ইউজার এবং অ্যাডমিনকে এসএমএস পাঠানো
                     sendTelegramMessage(userUid, `✅ উইথড্র সফল!\nঅ্যামাউন্ট: ${amount} USDT\nনেটওয়ার্ক: ${selectedNetwork}\nID: ${result.id}`);
                     sendTelegramMessage(CONFIG.ADMIN_TELEGRAM_UID, `🔔 নতুন উইথড্রাল এলার্ট!\nইউজার: ${firstName} (${userUid})\nঅ্যামাউন্ট: ${amount} USDT\nনেটওয়ার্ক: ${selectedNetwork}`);
                     
-                    loadFirebaseData(); // Refresh UI
+                    loadFirebaseData();
                 } else {
-                    // ব্যর্থ হলে ব্যালেন্স ফেরত দেওয়া
                     await fetch(`${CONFIG.FIREBASE_DB_URL}users/${userUid}/balance.json`, { method: 'PUT', body: JSON.stringify(currentBalance) });
-                    alert(`বিন্যান্স এরর: ${result.msg || "রিকোয়েস্ট রিজেক্ট হয়েছে"}`);
+                    
+                    // বিন্যান্স থেকে আসা আসল এরর কোড বা মেসেজ এলার্ট বক্সে দেখাবে
+                    alert(`বিন্যান্স রিজেক্ট করেছে!\nকোড: ${result.code || 'Unknown'}\nমেসেজ: ${result.msg || 'No message'}`);
                 }
 
             } catch (err) {
-                // নেটওয়ার্ক এরর হলে ব্যালেন্স ফেরত দেওয়া
+                // ব্যর্থ হলে ব্যালেন্স ফেরত দেওয়া
                 await fetch(`${CONFIG.FIREBASE_DB_URL}users/${userUid}/balance.json`, { method: 'PUT', body: JSON.stringify(currentBalance) });
-                alert("উইথড্রাল রিকোয়েস্ট ব্যর্থ হয়েছে। আপনার বিন্যান্সের IP restriction চেক করুন।");
+                
+                try {
+                    // এটি সরাসরি ইউজারের Vercel Outgoing IP ফেস করে এলার্ট বক্সে দেখাবে
+                    const ipResponse = await fetch('https://api.ipify.org?format=json');
+                    const ipData = await ipResponse.json();
+                    alert(`উইথড্রাল ব্যর্থ হয়েছে!\n\nআপনার বর্তমান Vercel IP: ${ipData.ip}\n\nএই IP টি কপি করে বিন্যান্সের IP Restrictions বক্সে অ্যাড করুন।`);
+                } catch (ipErr) {
+                    alert("উইথড্রাল ব্যর্থ হয়েছে এবং আইপি ট্র্যাক করা যায়নি। বিন্যান্সের IP settings চেক করুন।");
+                }
             }
         }
 
-        // ৫. টেলিগ্রাম বট মেসেজিং ফাংশন
         async function sendTelegramMessage(chatId, text) {
             try {
                 await fetch(`https://api.telegram.org/bot${CONFIG.TELEGRAM_BOT_TOKEN}/sendMessage`, {
@@ -231,7 +228,6 @@
             }
         }
 
-        // শুরুতে ডাটা লোড করা
         loadFirebaseData();
     </script>
 </body>
